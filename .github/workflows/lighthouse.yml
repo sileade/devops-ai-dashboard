@@ -30,9 +30,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v2
-        with:
-          version: 9
+        # версия pnpm берётся из поля packageManager в package.json (pnpm@10.4.1),
+        # иначе pnpm 9 не принимает lockfile с patchedDependencies (ERR_PNPM_LOCKFILE_CONFIG_MISMATCH)
+        uses: pnpm/action-setup@v4
 
       - name: Get pnpm store directory
         shell: bash
