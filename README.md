@@ -839,3 +839,53 @@ New tables for AI-powered modules:
 - [ ] Prometheus/Grafana deep integration
 - [ ] Ansible Semaphore integration
 - [ ] NetBox as Source of Truth
+
+<!-- audit-2026-12-16:start -->
+## 🔎 Состояние репозитория (аудит 16.12.2026)
+
+| Параметр | Значение |
+|---|---|
+| Статус | Демонстрационная платформа (публичная): DevOps-дашборд с AI-автоматизацией, мониторингом, Kubernetes/Docker/Terraform-интеграциями, React + Express/tRPC |
+| Стек | TypeScript/React (100), TypeScript (74), JavaScript (5), SQL (5) |
+| Объём | 262 файлов, ~44080 строк кода |
+| CI | Workflows: `.github/workflows/chaos.yml`, `.github/workflows/load-test.yml`, `.github/workflows/lighthouse.yml` |
+
+### Исправлено в рамках ревью
+
+- Проверено: `pnpm install --frozen-lockfile` (pnpm 10.4.1), `tsc --noEmit` и сборка проходят без ошибок.
+
+### Известные проблемы и рекомендации
+
+- Адреса `10.0.x.x` в `server/terraform.ts` и `server/infrastructure/kubernetes.ts` — демонстрационные данные, не реальная инфраструктура.
+- `KUBERNETES_TOKEN`, `DOCKER_HOST`/`DOCKER_SOCKET_PATH` дают приложению полный доступ к кластеру и Docker — при реальном развёртывании используйте сервисный аккаунт с минимальными правами.
+- На GitHub нет тегов (topics).
+
+### Переменные окружения
+
+Переменные, которые читает код (найдены автоматически; значения — в `.env`, в репозиторий не коммитить):
+
+- **AI**: `AI_MODEL`
+- **BUILT**: `BUILT_IN_FORGE_API_KEY`, `BUILT_IN_FORGE_API_URL`
+- **DATABASE**: `DATABASE_URL`
+- **DEV**: `DEV`
+- **DEVOPS**: `DEVOPS_AI_AGENT_URL`
+- **DISCORD**: `DISCORD_WEBHOOK_URL`
+- **DOCKER**: `DOCKER_HOST`, `DOCKER_SOCKET_PATH`
+- **JWT**: `JWT_SECRET`
+- **KUBERNETES**: `KUBERNETES_API_SERVER`, `KUBERNETES_NAMESPACE`, `KUBERNETES_TOKEN`
+- **LHCI**: `LHCI_SERVER_URL`, `LHCI_TOKEN`
+- **MODE**: `MODE`
+- **NODE**: `NODE_ENV`
+- **OAUTH**: `OAUTH_SERVER_URL`
+- **OLLAMA**: `OLLAMA_URL`
+- **OPENCLAW**: `OPENCLAW_GATEWAY_TOKEN`, `OPENCLAW_GATEWAY_URL`
+- **OPSGENIE**: `OPSGENIE_API_KEY`
+- **OWNER**: `OWNER_OPEN_ID`
+- **PAGERDUTY**: `PAGERDUTY_ROUTING_KEY`
+- **PORT**: `PORT`
+- **SENTRY**: `SENTRY_DEBUG`, `SENTRY_DSN`, `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`
+- **SLACK**: `SLACK_WEBHOOK_URL`
+- **USE**: `USE_LOCAL_LLM`
+- **VITE**: `VITE_APP_ID`, `VITE_FRONTEND_FORGE_API_KEY`, `VITE_FRONTEND_FORGE_API_URL`, `VITE_OAUTH_PORTAL_URL`, `VITE_SENTRY_DEBUG`, `VITE_SENTRY_DSN`, `VITE_SENTRY_ENVIRONMENT`, `VITE_SENTRY_RELEASE`
+
+<!-- audit-2026-12-16:end -->
