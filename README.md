@@ -360,7 +360,7 @@ npx lhci collect --url=http://localhost:3000
 | Performance Score | > 80% | Warning |
 | Accessibility Score | > 90% | Error |
 
-**Configuration:** See `lighthouserc.js` for full configuration.
+**Configuration:** See `lighthouserc.cjs` for full configuration.
 
 ### Sentry Error Tracking
 
