@@ -1,24 +1,26 @@
 import { z } from "zod";
-import { publicProcedure, router } from "../_core/trpc";
+import { checkDockerConnection } from "../infrastructure/docker";
+import { checkKubernetesConnection } from "../infrastructure/kubernetes";
+import { adminProcedure, publicProcedure, router } from "../_core/trpc";
 
 /**
  * Connections router
  * Handles infrastructure connection configuration and testing
  */
 export const connectionsRouter = router({
-  getDockerConfig: publicProcedure.query(() => {
+  getDockerConfig: adminProcedure.query(async () => {
     return {
       socketPath: process.env.DOCKER_SOCKET_PATH || "/var/run/docker.sock",
       host: process.env.DOCKER_HOST || "",
-      connected: true, // Mock status
+      connected: await checkDockerConnection().catch(() => false),
     };
   }),
 
-  getKubernetesConfig: publicProcedure.query(() => {
+  getKubernetesConfig: adminProcedure.query(async () => {
     return {
       apiServer: process.env.KUBERNETES_API_SERVER || "",
       namespace: process.env.KUBERNETES_NAMESPACE || "default",
-      connected: true, // Mock status
+      connected: await checkKubernetesConnection().catch(() => false),
     };
   }),
 
@@ -31,16 +33,19 @@ export const connectionsRouter = router({
     };
   }),
 
-  testConnection: publicProcedure
+  testConnection: adminProcedure
     .input(z.object({
       type: z.enum(["docker", "kubernetes", "ai"]),
     }))
     .mutation(async ({ input }) => {
-      // Mock connection test
+      const start = Date.now();
+      const probe = { docker: checkDockerConnection, kubernetes: checkKubernetesConnection, ai: null }[input.type];
+      const success = probe ? await probe().catch(() => false) : false;
       return {
-        success: true,
-        message: `Successfully connected to ${input.type}`,
-        latency: Math.floor(Math.random() * 100) + 10,
+        success,
+        message: !probe ? "Connection probe unavailable" :
+          success ? "API reachable" : "Could not verify API connection",
+        latency: Date.now() - start,
       };
     }),
 });

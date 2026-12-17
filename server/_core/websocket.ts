@@ -163,14 +163,13 @@ async function collectMetrics() {
     // Get cluster metrics
     const clusterMetrics = await kubernetes.getClusterMetrics();
     
+    // Never persist invented samples or trigger alerts on them.
+    if (clusterMetrics.cpuUsage == null || clusterMetrics.memoryUsage == null) return;
     const metricPoint: MetricPoint = {
       timestamp: Date.now(),
-      cpu: clusterMetrics.cpuUsage || Math.random() * 100,
-      memory: clusterMetrics.memoryUsage || Math.random() * 100,
-      network: {
-        rx: Math.random() * 1000,
-        tx: Math.random() * 500,
-      },
+      cpu: clusterMetrics.cpuUsage,
+      memory: clusterMetrics.memoryUsage,
+      network: { rx: 0, tx: 0 },
     };
 
     metricsHistory.push(metricPoint);
@@ -198,39 +197,7 @@ async function collectMetrics() {
     // Check for high resource usage using configurable thresholds
     await checkResourceAlertsWithThresholds(metricPoint);
   } catch (error) {
-    // Generate mock metrics if real data unavailable
-    const metricPoint: MetricPoint = {
-      timestamp: Date.now(),
-      cpu: 40 + Math.random() * 40,
-      memory: 50 + Math.random() * 30,
-      network: {
-        rx: Math.random() * 1000,
-        tx: Math.random() * 500,
-      },
-    };
-
-    metricsHistory.push(metricPoint);
-
-    while (metricsHistory.length > MAX_HISTORY_POINTS) {
-      metricsHistory.shift();
-    }
-
-    // Save mock metrics to database too
-    await saveMetricsSnapshot({
-      source: "system",
-      resourceType: "cluster",
-      cpuPercent: Math.round(metricPoint.cpu),
-      memoryPercent: Math.round(metricPoint.memory),
-      networkRxBytes: Math.round(metricPoint.network.rx),
-      networkTxBytes: Math.round(metricPoint.network.tx),
-    });
-
-    if (io) {
-      io.emit("metrics:update", metricPoint);
-    }
-
-    // Check thresholds even for mock data
-    await checkResourceAlertsWithThresholds(metricPoint);
+    console.warn("Skipping unavailable cluster metrics");
   }
 }
 

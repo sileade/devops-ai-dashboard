@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { publicProcedure, router } from "../_core/trpc";
+import { adminProcedure, publicProcedure, router } from "../_core/trpc";
 import * as kubernetes from "../infrastructure/kubernetes";
 
 /**
@@ -37,14 +37,14 @@ export const kubernetesRouter = router({
       return kubernetes.getPodLogs(input.name, input.namespace, input.container, input.tailLines);
     }),
 
-  deletePod: publicProcedure
+  deletePod: adminProcedure
     .input(z.object({
       name: z.string(),
       namespace: z.string().optional(),
     }))
     .mutation(async ({ input }) => {
       const success = await kubernetes.deletePod(input.name, input.namespace);
-      return { success };
+      return { success, phase: "deletion-requested" as const };
     }),
 
   listDeployments: publicProcedure
@@ -53,25 +53,25 @@ export const kubernetesRouter = router({
       return kubernetes.listDeployments(input?.namespace || "default");
     }),
 
-  scaleDeployment: publicProcedure
+  scaleDeployment: adminProcedure
     .input(z.object({
       name: z.string(),
       namespace: z.string(),
-      replicas: z.number(),
+      replicas: z.number().int().min(0).max(2147483647),
     }))
     .mutation(async ({ input }) => {
       const success = await kubernetes.scaleDeployment(input.name, input.namespace, input.replicas);
-      return { success };
+      return { success, phase: "desired-replicas-verified" as const };
     }),
 
-  restartDeployment: publicProcedure
+  restartDeployment: adminProcedure
     .input(z.object({
       name: z.string(),
       namespace: z.string().optional(),
     }))
     .mutation(async ({ input }) => {
       const success = await kubernetes.restartDeployment(input.name, input.namespace);
-      return { success };
+      return { success, phase: "restart-requested" as const };
     }),
 
   listServices: publicProcedure
@@ -94,7 +94,7 @@ export const kubernetesRouter = router({
     return kubernetes.getClusterMetrics();
   }),
 
-  executeKubectl: publicProcedure
+  executeKubectl: adminProcedure
     .input(z.object({ command: z.string() }))
     .mutation(async ({ input }) => {
       return kubernetes.executeKubectl(input.command);

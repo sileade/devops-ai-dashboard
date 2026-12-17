@@ -99,30 +99,20 @@ export default function Docker() {
     { enabled: showStats && !!selectedContainer, refetchInterval: 2000 }
   );
 
-  // Mutations
-  const startMutation = trpc.docker.startContainer.useMutation({
-    onSuccess: () => {
-      toast.success("Container started");
-      containersQuery.refetch();
+  const operation = (action: string) => ({
+    retry: false as const,
+    onSuccess: (result: { success: boolean }) => {
+      if (result.success) toast.success(`Container ${action}`);
+      else toast.error("Operation not confirmed");
     },
-    onError: (error) => toast.error(`Failed to start: ${error.message}`),
+    onError: (error: Error) => toast.error(error.message),
+    onSettled: () => { void containersQuery.refetch(); },
   });
-
-  const stopMutation = trpc.docker.stopContainer.useMutation({
-    onSuccess: () => {
-      toast.success("Container stopped");
-      containersQuery.refetch();
-    },
-    onError: (error) => toast.error(`Failed to stop: ${error.message}`),
-  });
-
-  const restartMutation = trpc.docker.restartContainer.useMutation({
-    onSuccess: () => {
-      toast.success("Container restarted");
-      containersQuery.refetch();
-    },
-    onError: (error) => toast.error(`Failed to restart: ${error.message}`),
-  });
+  const startMutation = trpc.docker.startContainer.useMutation(operation("started"));
+  const stopMutation = trpc.docker.stopContainer.useMutation(operation("stopped"));
+  const restartMutation = trpc.docker.restartContainer.useMutation(operation("restarted"));
+  const mutating = startMutation.isPending || stopMutation.isPending || restartMutation.isPending;
+  const queries = [containersQuery, imagesQuery, networksQuery, volumesQuery];
 
   const containers = containersQuery.data || [];
   const images = imagesQuery.data || [];
@@ -138,12 +128,10 @@ export default function Docker() {
   const runningCount = containers.filter((c) => c.status === "running").length;
   const stoppedCount = containers.filter((c) => c.status !== "running").length;
 
-  const handleRefresh = () => {
-    containersQuery.refetch();
-    imagesQuery.refetch();
-    networksQuery.refetch();
-    volumesQuery.refetch();
-    toast.success("Refreshed");
+  const handleRefresh = async () => {
+    const results = await Promise.all(queries.map(q => q.refetch()));
+    if (results.every(r => r.isSuccess)) toast.success("Refreshed");
+    else toast.error("Some Docker resources could not be refreshed");
   };
 
   const handleViewLogs = (containerId: string) => {
@@ -168,7 +156,7 @@ export default function Docker() {
         <div className="flex items-center gap-2">
           <Badge variant="outline" className={isConnected ? "text-green-500" : "text-red-500"}>
             {isConnected ? <Wifi className="h-3 w-3 mr-1" /> : <WifiOff className="h-3 w-3 mr-1" />}
-            {isConnected ? "Live" : "Offline"}
+            {isConnected ? "WebSocket connected" : "WebSocket offline"}
           </Badge>
           <Button
             variant="outline"
@@ -190,6 +178,9 @@ export default function Docker() {
         </div>
       </div>
 
+      {queries.some(q => q.isError) && (
+        <p role="alert">Docker API unavailable for some resources. Counts may be stale or missing.</p>
+      )}
       <div className="grid gap-4 md:grid-cols-4">
         <Card>
           <CardContent className="pt-6">
@@ -332,7 +323,7 @@ export default function Docker() {
                                   setSelectedContainerName(container.name);
                                   setShowStopDialog(true);
                                 }}
-                                disabled={stopMutation.isPending}
+                                disabled={mutating || containersQuery.isError}
                               >
                                 <Square className="h-4 w-4 mr-2" />
                                 Stop
@@ -340,7 +331,7 @@ export default function Docker() {
                             ) : (
                               <DropdownMenuItem
                                 onClick={() => startMutation.mutate({ containerId: container.id })}
-                                disabled={startMutation.isPending}
+                                disabled={mutating || containersQuery.isError}
                               >
                                 <Play className="h-4 w-4 mr-2" />
                                 Start
@@ -352,7 +343,7 @@ export default function Docker() {
                                 setSelectedContainerName(container.name);
                                 setShowRestartDialog(true);
                               }}
-                              disabled={restartMutation.isPending}
+                              disabled={mutating || containersQuery.isError}
                             >
                               <RotateCcw className="h-4 w-4 mr-2" />
                               Restart
@@ -532,7 +523,7 @@ export default function Docker() {
             <pre className="text-xs font-mono bg-secondary p-4 rounded-lg whitespace-pre-wrap">
               {logsQuery.isLoading
                 ? "Loading logs..."
-                : logsQuery.data?.join("\n") || "No logs available"}
+                : logsQuery.isError ? "Logs unavailable" : logsQuery.data?.join("\n") || "No logs available"}
             </pre>
           </ScrollArea>
         </DialogContent>
@@ -548,7 +539,7 @@ export default function Docker() {
             <div className="flex items-center justify-center py-8">
               <RefreshCw className="h-6 w-6 animate-spin" />
             </div>
-          ) : statsQuery.data ? (
+          ) : statsQuery.isError ? <p role="alert">Stats unavailable</p> : statsQuery.data ? (
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <Card>

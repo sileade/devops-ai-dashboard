@@ -85,7 +85,8 @@ export default function AutoScaling() {
 
   // Mutations
   const createRuleMutation = trpc.autoscaling.createRule.useMutation({
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (!data.success) { toast.error("Изменение не сохранено"); return; }
       toast.success("Правило создано", { description: "Правило автоскейлинга успешно создано" });
       setIsCreateDialogOpen(false);
       resetForm();
@@ -98,7 +99,9 @@ export default function AutoScaling() {
   });
 
   const updateRuleMutation = trpc.autoscaling.updateRule.useMutation({
-    onSuccess: () => {
+    onError: (error) => toast.error(error.message),
+    onSuccess: (data) => {
+      if (!data.success) { toast.error("Изменение не сохранено"); return; }
       toast.success("Правило обновлено");
       setEditingRule(null);
       rulesQuery.refetch();
@@ -106,7 +109,9 @@ export default function AutoScaling() {
   });
 
   const deleteRuleMutation = trpc.autoscaling.deleteRule.useMutation({
-    onSuccess: () => {
+    onError: (error) => toast.error(error.message),
+    onSuccess: (data) => {
+      if (!data.success) { toast.error("Изменение не сохранено"); return; }
       toast.success("Правило удалено");
       rulesQuery.refetch();
       summaryQuery.refetch();
@@ -114,13 +119,16 @@ export default function AutoScaling() {
   });
 
   const toggleRuleMutation = trpc.autoscaling.toggleRule.useMutation({
-    onSuccess: () => {
+    onError: (error) => toast.error(error.message),
+    onSuccess: (data) => {
+      if (!data.success) { toast.error("Изменение не сохранено"); return; }
       rulesQuery.refetch();
       summaryQuery.refetch();
     },
   });
 
   const handleApprovalMutation = trpc.autoscaling.handleApproval.useMutation({
+    onError: (error) => toast.error(error.message),
     onSuccess: (_, variables) => {
       toast.success(variables.approved ? "Действие одобрено" : "Действие отклонено");
       pendingQuery.refetch();
@@ -453,7 +461,7 @@ export default function AutoScaling() {
             <Target className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{summary?.allTime?.successRate || 100}%</div>
+            <div className="text-2xl font-bold">{summary?.allTime?.successRate == null ? "—" : summary.allTime.successRate + "%"}</div>
             <p className="text-xs text-muted-foreground">
               {summary?.allTime?.successful || 0} успешных из {summary?.allTime?.total || 0}
             </p>
@@ -519,7 +527,7 @@ export default function AutoScaling() {
                       <div className="flex gap-2">
                         <Button
                           size="sm"
-                          onClick={() => handleApprovalMutation.mutate({ actionId: action.id, approved: true })}
+                          disabled title="Выполнение после согласования пока недоступно"
                         >
                           <CheckCircle className="w-4 h-4 mr-1" />
                           Одобрить

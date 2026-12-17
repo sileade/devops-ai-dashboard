@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { publicProcedure, router } from "../_core/trpc";
+import { adminProcedure, publicProcedure, router } from "../_core/trpc";
 import {
   getScheduledScalingRules,
   getScheduledScalingById,
@@ -45,7 +45,7 @@ export const scheduledScalingRouter = router({
     }),
 
   // Create scheduled scaling rule
-  create: publicProcedure
+  create: adminProcedure
     .input(z.object({
       name: z.string().min(1).max(255),
       description: z.string().optional(),
@@ -54,7 +54,7 @@ export const scheduledScalingRouter = router({
       namespace: z.string().optional(),
       cronExpression: z.string().min(1), // Simplified validation
       timezone: z.string().default("UTC"),
-      targetReplicas: z.number().min(0).max(100),
+      targetReplicas: z.number().int().min(0).max(100),
       isEnabled: z.boolean().default(true),
       applicationId: z.number().optional(),
     }))
@@ -75,14 +75,14 @@ export const scheduledScalingRouter = router({
     }),
 
   // Update scheduled scaling rule
-  update: publicProcedure
+  update: adminProcedure
     .input(z.object({
       id: z.number(),
       name: z.string().min(1).max(255).optional(),
       description: z.string().optional(),
       cronExpression: z.string().optional(),
       timezone: z.string().optional(),
-      targetReplicas: z.number().min(0).max(100).optional(),
+      targetReplicas: z.number().int().min(0).max(100).optional(),
       isEnabled: z.boolean().optional(),
     }))
     .mutation(async ({ input }) => {
@@ -103,7 +103,7 @@ export const scheduledScalingRouter = router({
     }),
 
   // Delete scheduled scaling rule
-  delete: publicProcedure
+  delete: adminProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const success = await deleteScheduledScaling(input.id);
@@ -111,7 +111,7 @@ export const scheduledScalingRouter = router({
     }),
 
   // Toggle enabled state
-  toggle: publicProcedure
+  toggle: adminProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const schedule = await getScheduledScalingById(input.id);
@@ -137,7 +137,7 @@ export const scheduledScalingRouter = router({
     }),
 
   // Execute scheduled scaling manually
-  executeNow: publicProcedure
+  executeNow: adminProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const schedule = await getScheduledScalingById(input.id);
@@ -147,7 +147,7 @@ export const scheduledScalingRouter = router({
 
       const startTime = Date.now();
       let previousReplicas = 0;
-      let actualReplicas = 0;
+      let actualReplicas: number | undefined;
       let errorMessage: string | undefined;
       let status: "completed" | "failed" = "completed";
 
@@ -156,7 +156,8 @@ export const scheduledScalingRouter = router({
         if (schedule.targetType === "deployment") {
           const deployments = await listDeployments(schedule.namespace || "default");
           const deployment = deployments.find((d: Deployment) => d.name === schedule.targetName);
-          previousReplicas = deployment?.replicas || 0;
+          if (!deployment) throw new Error("Deployment not found");
+          previousReplicas = deployment.replicas;
         }
 
         // Execute scaling
@@ -166,7 +167,13 @@ export const scheduledScalingRouter = router({
             schedule.namespace || "default",
             schedule.targetReplicas
           );
-          actualReplicas = schedule.targetReplicas;
+          // The scale endpoint verifies desired replicas, not rollout readiness.
+          const observed = await listDeployments(schedule.namespace || "default");
+          const current = observed.find(d => d.name === schedule.targetName);
+          if (!current || current.replicas !== schedule.targetReplicas) {
+            throw new Error("Scheduled target could not be verified");
+          }
+          actualReplicas = current.available;
         } else {
           throw new Error(`Scaling for ${schedule.targetType} not yet implemented`);
         }
@@ -178,7 +185,7 @@ export const scheduledScalingRouter = router({
       const executionTimeMs = Date.now() - startTime;
 
       // Record execution
-      await recordScheduledScalingExecution({
+      const recorded = await recordScheduledScalingExecution({
         scheduleId: input.id,
         previousReplicas,
         targetReplicas: schedule.targetReplicas,
@@ -190,13 +197,18 @@ export const scheduledScalingRouter = router({
         executedAt: new Date(),
       });
 
+      if (!recorded) {
+        throw new Error("Cannot save scaling history. Verify current state before retrying");
+      }
+
       // Update stats
       await updateScheduleExecutionStats(input.id, status === "completed");
 
       return {
         success: status === "completed",
         previousReplicas,
-        newReplicas: actualReplicas,
+        newReplicas: status === "completed" ? schedule.targetReplicas : undefined,
+        availableReplicas: actualReplicas,
         executionTimeMs,
         error: errorMessage,
       };

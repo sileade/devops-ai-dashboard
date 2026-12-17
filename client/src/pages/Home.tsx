@@ -172,13 +172,10 @@ export default function Home() {
   const activity = trpc.dashboard.getRecentActivity.useQuery();
   const resources = trpc.dashboard.getResourceUsage.useQuery();
   
-  const utils = trpc.useUtils();
-
-  const handleRefresh = () => {
-    utils.dashboard.getOverview.invalidate();
-    utils.dashboard.getRecentActivity.invalidate();
-    utils.dashboard.getResourceUsage.invalidate();
-    toast.success("Dashboard refreshed");
+  const handleRefresh = async () => {
+    const [result] = await Promise.all([overview.refetch(), activity.refetch(), resources.refetch()]);
+    if (result.isSuccess && result.data.source === "live") toast.success("Inventory refreshed");
+    else toast.error("Live inventory unavailable");
   };
 
   const isLoading = overview.isLoading || activity.isLoading || resources.isLoading;
@@ -230,6 +227,11 @@ export default function Home() {
         </div>
       </div>
 
+      <p role="status" className="text-sm text-muted-foreground">
+        {overview.data?.source === "live" && !overview.isError
+          ? "Live inventory. Alerts, activity and usage cards are examples."
+          : "Live inventory is unverified. Sample data must not be used to confirm operations."}
+      </p>
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <StatusCard
           title="Docker Containers"

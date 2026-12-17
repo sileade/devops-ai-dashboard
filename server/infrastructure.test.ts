@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
@@ -15,6 +15,44 @@ function createMockContext(): TrpcContext {
     } as TrpcContext["res"],
   };
 }
+
+function adminContext(): TrpcContext {
+  const ctx = createMockContext();
+  ctx.user = { id: 1, role: "admin" } as NonNullable<TrpcContext["user"]>;
+  return ctx;
+}
+
+// Fixtures belong to tests only. Never reach the developer's daemon or cluster.
+beforeEach(() => {
+  vi.stubEnv("DOCKER_HOST", "https://docker.invalid");
+  vi.stubEnv("KUBERNETES_API_SERVER", "https://cluster.invalid");
+  vi.stubEnv("KUBERNETES_TOKEN", "");
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (init?.method !== "GET") return new Response(null, { status: 403 });
+    if (path === "/_ping") return new Response("OK");
+    if (path === "/version") return Response.json({ gitVersion: "v1" });
+    if (path === "/containers/json") return Response.json([{ Id: "abc", Names: ["/test"], State: "running" }]);
+    if (path === "/images/json") return Response.json([{ Created: 1 }]);
+    if (path === "/networks") return Response.json([{ Name: "local" }]);
+    if (path === "/volumes") return Response.json({ Volumes: [{ Name: "cache" }] });
+    if (path.endsWith("/logs")) return new Response("test");
+    if (path.endsWith("/stats")) {
+      const cpu = { cpu_usage: { total_usage: 1 }, system_cpu_usage: 1 };
+      return Response.json({ cpu_stats: cpu, precpu_stats: cpu, memory_stats: {} });
+    }
+    const item = {
+      metadata: { name: "test", namespace: "default", creationTimestamp: "2025-01-01" },
+      spec: { replicas: 1 }, status: { nodeInfo: {}, capacity: {}, phase: "Running" },
+    };
+    return Response.json({ items: [item] });
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe("Dashboard API", () => {
   it("returns dashboard overview data", async () => {
@@ -68,7 +106,7 @@ describe("Docker API", () => {
     const result = await caller.docker.listContainers({ all: true });
 
     expect(Array.isArray(result)).toBe(true);
-    // Should return mock data
+    // The test transport returns one container
     expect(result.length).toBeGreaterThan(0);
     expect(result[0]).toHaveProperty("id");
     expect(result[0]).toHaveProperty("name");
@@ -142,40 +180,24 @@ describe("Docker API", () => {
     expect(result).toHaveProperty("memoryPercent");
   });
 
-  it("starts a container", async () => {
-    const ctx = createMockContext();
-    const caller = appRouter.createCaller(ctx);
+  it.each(["startContainer", "stopContainer", "restartContainer"] as const)(
+    "prevents anonymous %s before touching infrastructure", async operation => {
+      const caller = appRouter.createCaller(createMockContext());
+      await expect(caller.docker[operation]({ containerId: "test" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
 
-    const result = await caller.docker.startContainer({
-      containerId: "test-container",
-    });
-
-    expect(result).toHaveProperty("success");
-    expect(result.success).toBe(true);
+  it("propagates Docker API failure to the client", async () => {
+    const caller = appRouter.createCaller(adminContext());
+    await expect(caller.docker.startContainer({ containerId: "test" })).rejects.toThrow("HTTP 403");
   });
 
-  it("stops a container", async () => {
-    const ctx = createMockContext();
-    const caller = appRouter.createCaller(ctx);
-
-    const result = await caller.docker.stopContainer({
-      containerId: "test-container",
-    });
-
-    expect(result).toHaveProperty("success");
-    expect(result.success).toBe(true);
-  });
-
-  it("restarts a container", async () => {
-    const ctx = createMockContext();
-    const caller = appRouter.createCaller(ctx);
-
-    const result = await caller.docker.restartContainer({
-      containerId: "test-container",
-    });
-
-    expect(result).toHaveProperty("success");
-    expect(result.success).toBe(true);
+  it("returns success after a 204 and a verified running state", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({ State: { Running: true, Status: "running" } }));
+    const caller = appRouter.createCaller(adminContext());
+    await expect(caller.docker.startContainer({ containerId: "test" })).resolves.toEqual({ success: true });
   });
 });
 
@@ -255,16 +277,18 @@ describe("Kubernetes API", () => {
     expect(result).toHaveProperty("memoryUsage");
   });
 
-  it("executes kubectl command", async () => {
-    const ctx = createMockContext();
-    const caller = appRouter.createCaller(ctx);
+  it("refuses unsupported execution and failed scale operations", async () => {
+    const caller = appRouter.createCaller(adminContext());
+    await expect(caller.kubernetes.executeKubectl({ command: "get pods" })).rejects.toThrow("not configured");
+    await expect(caller.kubernetes.scaleDeployment({ name: "app", namespace: "default", replicas: 2 }))
+      .rejects.toThrow("HTTP 403");
+  });
 
-    const result = await caller.kubernetes.executeKubectl({
-      command: "get pods",
-    });
-
-    // Returns output string from kubectl
-    expect(result).toHaveProperty("output");
+  it("rejects anonymous scale requests before calling the cluster", async () => {
+    const caller = appRouter.createCaller(createMockContext());
+    await expect(caller.kubernetes.scaleDeployment({ name: "app", namespace: "default", replicas: 2 }))
+      .rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(fetch).not.toHaveBeenCalled();
   });
 });
 
@@ -312,7 +336,7 @@ describe("AI Assistant API", () => {
 
 describe("Connections API", () => {
   it("returns docker config", async () => {
-    const ctx = createMockContext();
+    const ctx = adminContext();
     const caller = appRouter.createCaller(ctx);
 
     const result = await caller.connections.getDockerConfig();
@@ -322,7 +346,7 @@ describe("Connections API", () => {
   });
 
   it("returns kubernetes config", async () => {
-    const ctx = createMockContext();
+    const ctx = adminContext();
     const caller = appRouter.createCaller(ctx);
 
     const result = await caller.connections.getKubernetesConfig();
@@ -332,7 +356,7 @@ describe("Connections API", () => {
   });
 
   it("returns AI config", async () => {
-    const ctx = createMockContext();
+    const ctx = adminContext();
     const caller = appRouter.createCaller(ctx);
 
     const result = await caller.connections.getAIConfig();
@@ -342,7 +366,7 @@ describe("Connections API", () => {
   });
 
   it("tests connection", async () => {
-    const ctx = createMockContext();
+    const ctx = adminContext();
     const caller = appRouter.createCaller(ctx);
 
     const result = await caller.connections.testConnection({

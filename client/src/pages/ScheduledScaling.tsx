@@ -46,6 +46,7 @@ export default function ScheduledScaling() {
 
   const toggleMutation = trpc.scheduledScaling.toggle.useMutation({
     onSuccess: (data) => {
+      if (!data.success) { toast.error("Schedule update failed"); return; }
       toast.success(`Schedule ${data.isEnabled ? "enabled" : "disabled"}`);
       utils.scheduledScaling.list.invalidate();
     },
@@ -53,7 +54,8 @@ export default function ScheduledScaling() {
   });
 
   const deleteMutation = trpc.scheduledScaling.delete.useMutation({
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (!data.success) { toast.error("Schedule deletion failed"); return; }
       toast.success("Schedule deleted");
       utils.scheduledScaling.list.invalidate();
     },
@@ -63,7 +65,7 @@ export default function ScheduledScaling() {
   const executeNowMutation = trpc.scheduledScaling.executeNow.useMutation({
     onSuccess: (data) => {
       if (data.success) {
-        toast.success(`Scaled to ${data.newReplicas} replicas`);
+        toast.success(`Desired replicas: ${data.newReplicas}. Available now: ${data.availableReplicas ?? "unknown"}`);
       } else {
         toast.error(`Scaling failed: ${data.error}`);
       }

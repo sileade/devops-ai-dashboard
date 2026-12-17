@@ -1062,7 +1062,7 @@ export async function getPendingApprovalActions(): Promise<typeof autoscalingHis
 
   try {
     return await db.select().from(autoscalingHistory)
-      .where(eq(autoscalingHistory.action, "pending_approval"))
+      .where(and(eq(autoscalingHistory.action, "pending_approval"), eq(autoscalingHistory.status, "pending")))
       .orderBy(desc(autoscalingHistory.createdAt));
   } catch (error) {
     console.error("[Database] Failed to get pending approvals:", error);

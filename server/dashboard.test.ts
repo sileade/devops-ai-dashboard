@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
@@ -69,6 +69,10 @@ describe("auth.me", () => {
 });
 
 describe("dashboard router", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
   it("getOverview returns infrastructure stats for authenticated user", async () => {
     const { ctx } = createAuthContext();
     const caller = appRouter.createCaller(ctx);
@@ -76,6 +80,7 @@ describe("dashboard router", () => {
     const result = await caller.dashboard.getOverview();
 
     expect(result).toBeDefined();
+    expect(result.source).toBe("sample");
     expect(result.containers).toBeDefined();
     expect(result.containers.total).toBeGreaterThanOrEqual(0);
     expect(result.kubernetes).toBeDefined();

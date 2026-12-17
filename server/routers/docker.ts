@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { publicProcedure, router } from "../_core/trpc";
+import { adminProcedure, publicProcedure, router } from "../_core/trpc";
 import * as docker from "../infrastructure/docker";
 
 /**
@@ -29,21 +29,21 @@ export const dockerRouter = router({
       return docker.getContainerLogs(input.containerId, input.tail, input.since);
     }),
 
-  startContainer: publicProcedure
+  startContainer: adminProcedure
     .input(z.object({ containerId: z.string() }))
     .mutation(async ({ input }) => {
       const success = await docker.startContainer(input.containerId);
       return { success };
     }),
 
-  stopContainer: publicProcedure
+  stopContainer: adminProcedure
     .input(z.object({ containerId: z.string() }))
     .mutation(async ({ input }) => {
       const success = await docker.stopContainer(input.containerId);
       return { success };
     }),
 
-  restartContainer: publicProcedure
+  restartContainer: adminProcedure
     .input(z.object({ containerId: z.string() }))
     .mutation(async ({ input }) => {
       const success = await docker.restartContainer(input.containerId);

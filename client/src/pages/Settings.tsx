@@ -28,6 +28,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useState } from "react";
+import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 
 interface ConnectionStatus {
@@ -36,13 +37,9 @@ interface ConnectionStatus {
   lastCheck: string;
 }
 
-const mockConnections: ConnectionStatus[] = [
-  { name: "Docker Socket", status: "connected", lastCheck: "Just now" },
-  { name: "Kubernetes API", status: "connected", lastCheck: "1 minute ago" },
-  { name: "Podman Socket", status: "disconnected", lastCheck: "Never" },
-  { name: "Ansible Controller", status: "connected", lastCheck: "5 minutes ago" },
-  { name: "Terraform Cloud", status: "error", lastCheck: "10 minutes ago" },
-];
+const initialConnections: ConnectionStatus[] = ["Docker API", "Kubernetes API"].map(name => ({
+  name, status: "disconnected", lastCheck: "Never",
+}));
 
 const statusIcons = {
   connected: <CheckCircle2 className="h-4 w-4 text-green-500" />,
@@ -57,24 +54,16 @@ const statusColors = {
 };
 
 export default function Settings() {
-  const [isSaving, setIsSaving] = useState(false);
-  const [isTesting, setIsTesting] = useState(false);
-
-  const handleSave = () => {
-    setIsSaving(true);
-    setTimeout(() => {
-      setIsSaving(false);
-      toast.success("Settings saved successfully");
-    }, 1000);
-  };
-
-  const handleTestConnection = (name: string) => {
-    setIsTesting(true);
-    toast.info(`Testing connection to ${name}...`);
-    setTimeout(() => {
-      setIsTesting(false);
-      toast.success(`Connection to ${name} successful`);
-    }, 1500);
+  const [connections, setConnections] = useState(initialConnections);
+  const probe = trpc.connections.testConnection.useMutation();
+  const handleTestConnection = async (name: string) => {
+    const result = await probe.mutateAsync({ type: name === "Docker API" ? "docker" : "kubernetes" })
+      .catch(() => ({ success: false, message: "Probe failed. Check permissions and API connectivity" }));
+    setConnections(previous => previous.map(connection => connection.name !== name ? connection : {
+      name, status: result.success ? "connected" : "error", lastCheck: new Date().toLocaleTimeString(),
+    }));
+    if (result.success) toast.success(result.message);
+    else toast.error(result.message);
   };
 
   return (
@@ -86,14 +75,8 @@ export default function Settings() {
             Configure connections, integrations, and preferences
           </p>
         </div>
-        <Button onClick={handleSave} disabled={isSaving}>
-          {isSaving ? (
-            <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-          ) : (
-            <Save className="h-4 w-4 mr-2" />
-          )}
-          Save Changes
-        </Button>
+        <Badge variant="outline">Configuration preview · changes are not persisted</Badge>
+
       </div>
 
       <Tabs defaultValue="connections" className="space-y-4">
@@ -113,12 +96,12 @@ export default function Settings() {
                 Connection Status
               </CardTitle>
               <CardDescription>
-                Overview of all infrastructure connections
+                Test the configured server endpoints. Unsaved form values are not used.
               </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                {mockConnections.map((conn) => (
+                {connections.map((conn) => (
                   <div
                     key={conn.name}
                     className="flex items-center justify-between p-4 rounded-lg bg-secondary/50"
@@ -134,13 +117,13 @@ export default function Settings() {
                     </div>
                     <div className="flex items-center gap-3">
                       <Badge variant="outline" className={statusColors[conn.status]}>
-                        {conn.status}
+                        {conn.lastCheck === "Never" ? "Not checked" : conn.status}
                       </Badge>
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={() => handleTestConnection(conn.name)}
-                        disabled={isTesting}
+                        disabled={probe.isPending}
                       >
                         <TestTube className="h-4 w-4 mr-2" />
                         Test

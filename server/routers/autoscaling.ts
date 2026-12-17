@@ -4,7 +4,7 @@
  */
 
 import { z } from "zod";
-import { publicProcedure, router } from "../_core/trpc";
+import { adminProcedure, publicProcedure, router } from "../_core/trpc";
 import {
   getAutoscalingRules,
   getAutoscalingRuleById,
@@ -50,7 +50,7 @@ export const autoscalingRouter = router({
     }),
 
   // Create new autoscaling rule
-  createRule: publicProcedure
+  createRule: adminProcedure
     .input(z.object({
       name: z.string().min(1).max(255),
       description: z.string().optional(),
@@ -78,7 +78,7 @@ export const autoscalingRouter = router({
     }),
 
   // Update autoscaling rule
-  updateRule: publicProcedure
+  updateRule: adminProcedure
     .input(z.object({
       id: z.number(),
       name: z.string().min(1).max(255).optional(),
@@ -101,7 +101,7 @@ export const autoscalingRouter = router({
     }),
 
   // Delete autoscaling rule
-  deleteRule: publicProcedure
+  deleteRule: adminProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
       const success = await deleteAutoscalingRule(input.id);
@@ -109,7 +109,7 @@ export const autoscalingRouter = router({
     }),
 
   // Toggle rule enabled/disabled
-  toggleRule: publicProcedure
+  toggleRule: adminProcedure
     .input(z.object({ id: z.number(), enabled: z.boolean() }))
     .mutation(async ({ input }) => {
       const success = await updateAutoscalingRule(input.id, { isEnabled: input.enabled });
@@ -135,7 +135,7 @@ export const autoscalingRouter = router({
     }),
 
   // Approve or reject a pending scaling action
-  handleApproval: publicProcedure
+  handleApproval: adminProcedure
     .input(z.object({
       actionId: z.number(),
       approved: z.boolean(),
@@ -143,12 +143,15 @@ export const autoscalingRouter = router({
     }))
     .mutation(async ({ input }) => {
       if (input.approved) {
-        // Execute the scaling action
-        await updateAutoscalingActionStatus(input.actionId, "executing");
-        // TODO: Actually execute the scaling
-        await updateAutoscalingActionStatus(input.actionId, "completed");
-      } else {
-        await updateAutoscalingActionStatus(input.actionId, "cancelled", "Rejected by user");
+        // Approval alone cannot certify a cluster change. Leave the action pending.
+        throw new Error("Approval execution is unavailable. No change was submitted");
+      }
+      const pending = await getPendingApprovalActions();
+      if (!pending.some(action => action.id === input.actionId && action.status === "pending")) {
+        throw new Error("Pending action not found");
+      }
+      if (!await updateAutoscalingActionStatus(input.actionId, "cancelled", "Rejected by user")) {
+        throw new Error("Failed to record rejection");
       }
       return { success: true };
     }),
@@ -226,11 +229,11 @@ export const autoscalingRouter = router({
     }),
 
   // Execute scaling action
-  executeScaling: publicProcedure
+  executeScaling: adminProcedure
     .input(z.object({
       ruleId: z.number(),
       direction: z.enum(["up", "down"]),
-      targetReplicas: z.number(),
+      targetReplicas: z.number().int().min(0),
       currentReplicas: z.number(),
       triggerValue: z.number(),
       aiAnalysis: z.string().optional(),
@@ -242,9 +245,13 @@ export const autoscalingRouter = router({
         return { success: false, error: "Rule not found" };
       }
 
-      // Check cooldown
-      const inCooldown = await isRuleInCooldown(input.ruleId);
-      if (inCooldown) {
+      if (!rule.isEnabled || rule.resourceType !== "deployment") {
+        return { success: false, error: "Only enabled deployment rules can be executed" };
+      }
+      if (input.targetReplicas < rule.minReplicas || input.targetReplicas > rule.maxReplicas) {
+        return { success: false, error: "Target outside configured replica range" };
+      }
+      if (await isRuleInCooldown(input.ruleId)) {
         return { success: false, error: "Rule is in cooldown" };
       }
 
@@ -271,7 +278,7 @@ export const autoscalingRouter = router({
       // If requires approval, stop here
       if (rule.requiresApproval) {
         return {
-          success: true,
+          success: false,
           requiresApproval: true,
           actionId,
           message: "Scaling action pending approval",
@@ -282,30 +289,25 @@ export const autoscalingRouter = router({
       try {
         const startTime = Date.now();
 
-        if (rule.resourceType === "deployment") {
-          // Scale Kubernetes deployment
-          await kubernetes.scaleDeployment(
-            rule.resourcePattern,
-            rule.namespace || "default",
-            input.targetReplicas
-          );
-        } else if (rule.resourceType === "container") {
-          // For Docker containers, we would need to implement container scaling
-          // This is a placeholder for now
-          console.log(`[AutoScaler] Would scale container ${rule.resourcePattern} to ${input.targetReplicas}`);
-        }
+        await kubernetes.scaleDeployment(
+          rule.resourcePattern,
+          rule.namespace || "default",
+          input.targetReplicas
+        );
 
         const executionTime = Date.now() - startTime;
 
         // Update action status
-        await updateAutoscalingActionStatus(actionId, "completed");
+        if (!await updateAutoscalingActionStatus(actionId, "completed")) {
+          return { success: false, actionId, error: "Desired replicas verified but history update failed. Check state before retrying" };
+        }
         await updateRuleLastScaled(rule.id);
 
         return {
           success: true,
           actionId,
           executionTimeMs: executionTime,
-          message: `Scaled ${rule.resourcePattern} from ${input.currentReplicas} to ${input.targetReplicas} replicas`,
+          message: `Desired count for ${rule.resourcePattern} verified at ${input.targetReplicas}. Readiness is pending verification`,
         };
       } catch (error) {
         await updateAutoscalingActionStatus(
@@ -388,7 +390,7 @@ export const autoscalingRouter = router({
           failed: failedActions,
           successRate: totalScalingActions > 0 
             ? Math.round((successfulActions / totalScalingActions) * 100) 
-            : 100,
+            : null,
         },
       };
     }),

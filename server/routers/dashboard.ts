@@ -47,18 +47,19 @@ const mockResourceUsage = {
 
 export const dashboardRouter = router({
   getOverview: publicProcedure.query(async () => {
-    // Try to get real data, fall back to mock
+    // The sample overview must never be treated as an infrastructure health check.
     try {
       const containers = await docker.listContainers();
       const pods = await kubernetes.listPods("all");
       const deployments = await kubernetes.listDeployments("all");
       
       return {
+        source: "live" as const,
         containers: {
           total: containers.length,
           running: containers.filter(c => c.status === "running").length,
           stopped: containers.filter(c => c.status !== "running").length,
-          todayChange: 3,
+          todayChange: 0,
         },
         kubernetes: {
           pods: pods.length,
@@ -67,12 +68,13 @@ export const dashboardRouter = router({
         },
         deployments: {
           active: deployments.length,
-          status: "healthy" as const,
+          status: deployments.every(d => d.available >= d.replicas) ? "healthy" as const : "warning" as const,
         },
         alerts: mockAlertStats,
       };
     } catch {
       return {
+        source: "sample" as const,
         containers: mockContainerStats,
         kubernetes: mockKubernetesStats,
         deployments: mockDeploymentStats,
