@@ -1,0 +1,47 @@
+name: Infrastructure operation checks
+
+on:
+  push:
+    branches:
+      - fix/infra-operation-results
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Offline adapter and router contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CI: "true"
+      DOCKER_HOST: https://docker.invalid
+      KUBERNETES_API_SERVER: https://kubernetes.invalid
+      KUBERNETES_TOKEN: ""
+      DATABASE_URL: ""
+      BUILT_IN_FORGE_API_KEY: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # Never run binaries from the historical node_modules or dist snapshots.
+          sparse-checkout: |
+            server
+            shared
+            client
+            drizzle
+            patches
+            scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.20.0"
+      - name: Node adapter regressions
+        run: node --test scripts/infra-operations.test.mjs
+      - name: Use pnpm pinned in package.json
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - name: Install locked dependencies without lifecycle scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Vitest router contracts
+        run: pnpm exec vitest run server/infrastructure.test.ts server/dashboard.test.ts
