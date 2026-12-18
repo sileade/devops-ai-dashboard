@@ -45,3 +45,8 @@ jobs:
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Vitest router contracts
         run: pnpm exec vitest run server/infrastructure.test.ts server/dashboard.test.ts
+      - name: Check client and server types
+        run: pnpm check
+      - name: Build fresh client and server bundles
+        if: ${{ !cancelled() }}
+        run: pnpm build
