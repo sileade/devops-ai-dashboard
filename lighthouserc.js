@@ -90,12 +90,9 @@ module.exports = {
       },
     },
     upload: {
-      // Upload to temporary public storage (for CI)
-      target: 'temporary-public-storage',
-      // Or use LHCI server
-      // target: 'lhci',
-      // serverBaseUrl: process.env.LHCI_SERVER_URL,
-      // token: process.env.LHCI_TOKEN,
+      // Keep generated reports on the runner.
+      target: 'filesystem',
+      outputDir: './lhci-reports',
     },
   },
 };
