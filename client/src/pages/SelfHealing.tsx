@@ -11,7 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
-import { Activity, Bot, Brain, CheckCircle, Clock, Play, RefreshCw, Settings, Shield, XCircle, Zap } from "lucide-react";
+import { Activity, Bot, Brain, CheckCircle, Clock, RefreshCw, Settings, Shield, XCircle, Zap } from "lucide-react";
 import { toast } from "sonner";
 
 export default function SelfHealing() {
@@ -38,8 +38,9 @@ export default function SelfHealing() {
 
   // Mutations
   const createRuleMutation = trpc.selfHealing.createRule.useMutation({
+    onError: error => toast.error(error.message),
     onSuccess: () => {
-      toast.success("Healing rule created");
+      toast.success("Draft rule created for this server session");
       setCreateRuleDialogOpen(false);
       setNewRule({
         name: "",
@@ -57,24 +58,9 @@ export default function SelfHealing() {
   });
 
   const toggleRuleMutation = trpc.selfHealing.toggleRule.useMutation({
+    onError: error => toast.error(error.message),
     onSuccess: () => {
       utils.selfHealing.listRules.invalidate();
-      utils.selfHealing.getStats.invalidate();
-    },
-  });
-
-  const triggerHealingMutation = trpc.selfHealing.triggerHealing.useMutation({
-    onSuccess: () => {
-      toast.success("Healing action triggered");
-      utils.selfHealing.getHistory.invalidate();
-      utils.selfHealing.getStats.invalidate();
-    },
-  });
-
-  const approveActionMutation = trpc.selfHealing.approveAction.useMutation({
-    onSuccess: () => {
-      toast.success("Action approved and executed");
-      utils.selfHealing.getHistory.invalidate();
       utils.selfHealing.getStats.invalidate();
     },
   });
@@ -113,23 +99,23 @@ export default function SelfHealing() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold">Self-Healing Engine</h1>
+            <h1 className="text-3xl font-bold">Self-Healing Preview</h1>
             <p className="text-muted-foreground">
-              Autonomous infrastructure recovery with machine learning
+              Rules are held in memory. Execution, approval and rollback are unavailable.
             </p>
           </div>
           <Dialog open={createRuleDialogOpen} onOpenChange={setCreateRuleDialogOpen}>
             <DialogTrigger asChild>
               <Button>
                 <Settings className="mr-2 h-4 w-4" />
-                Create Rule
+                Create Draft
               </Button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Create Healing Rule</DialogTitle>
+                <DialogTitle>Create Draft Rule</DialogTitle>
                 <DialogDescription>
-                  Define conditions and actions for automatic infrastructure healing
+                  Draft a rule for this session. No infrastructure changes will run.
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4">
@@ -234,7 +220,7 @@ export default function SelfHealing() {
               </div>
               <DialogFooter>
                 <Button variant="outline" onClick={() => setCreateRuleDialogOpen(false)}>Cancel</Button>
-                <Button onClick={handleCreateRule}>Create Rule</Button>
+                <Button onClick={handleCreateRule}>Create Draft</Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
@@ -259,7 +245,7 @@ export default function SelfHealing() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold text-green-500">{stats?.successRate || 0}%</div>
+              <div className="text-2xl font-bold text-green-500">{stats?.successRate == null ? "—" : `${stats.successRate}%`}</div>
               <p className="text-xs text-muted-foreground">{stats?.successfulActions || 0} successful</p>
             </CardContent>
           </Card>
@@ -293,7 +279,7 @@ export default function SelfHealing() {
             </CardHeader>
             <CardContent>
               <div className="text-2xl font-bold text-purple-500">{stats?.learnedPatterns || 0}</div>
-              <p className="text-xs text-muted-foreground">{stats?.avgConfidence || 0}% avg confidence</p>
+              <p className="text-xs text-muted-foreground">{stats?.avgConfidence == null ? "No confidence data" : `${stats.avgConfidence}% avg confidence`}</p>
             </CardContent>
           </Card>
         </div>
@@ -311,7 +297,7 @@ export default function SelfHealing() {
             <Card>
               <CardHeader>
                 <CardTitle>Healing Rules</CardTitle>
-                <CardDescription>Automated recovery rules for your infrastructure</CardDescription>
+                <CardDescription>Draft settings only. Toggling a rule does not start a recovery.</CardDescription>
               </CardHeader>
               <CardContent>
                 <ScrollArea className="h-[500px]">
@@ -329,14 +315,7 @@ export default function SelfHealing() {
                               <p className="text-sm text-muted-foreground">{rule.description}</p>
                             </div>
                           </div>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => triggerHealingMutation.mutate({ ruleId: rule.id, targetResource: "manual-test" })}
-                          >
-                            <Play className="h-4 w-4 mr-1" />
-                            Test
-                          </Button>
+                          <Badge variant="outline">Preview</Badge>
                         </div>
                         <div className="mt-3 flex gap-2 flex-wrap">
                           <Badge variant="outline">{rule.conditionType}</Badge>
@@ -404,16 +383,6 @@ export default function SelfHealing() {
                         {action.reason && (
                           <p className="mt-2 text-sm bg-accent p-2 rounded">{action.reason}</p>
                         )}
-                        {action.status === "pending" && (
-                          <div className="mt-3">
-                            <Button
-                              size="sm"
-                              onClick={() => approveActionMutation.mutate({ actionId: action.id })}
-                            >
-                              Approve & Execute
-                            </Button>
-                          </div>
-                        )}
                         {action.status === "failed" && action.errorMessage && (
                           <p className="mt-2 text-sm text-red-500">{action.errorMessage}</p>
                         )}
@@ -423,7 +392,7 @@ export default function SelfHealing() {
                       <div className="text-center py-8 text-muted-foreground">
                         <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
                         <p>No healing actions yet</p>
-                        <p className="text-sm">Actions will appear here when rules are triggered</p>
+                        <p className="text-sm">No recovery executor is configured</p>
                       </div>
                     )}
                   </div>
@@ -489,7 +458,7 @@ export default function SelfHealing() {
                       <div className="text-center py-8 text-muted-foreground">
                         <Bot className="h-12 w-12 mx-auto mb-4 opacity-50" />
                         <p>No patterns learned yet</p>
-                        <p className="text-sm">The system will learn from healing actions over time</p>
+                        <p className="text-sm">No verified recovery data is available</p>
                       </div>
                     )}
                   </div>
@@ -538,7 +507,7 @@ export default function SelfHealing() {
                       <div className="text-center py-8 text-muted-foreground">
                         <Activity className="h-12 w-12 mx-auto mb-4 opacity-50" />
                         <p>No effectiveness data yet</p>
-                        <p className="text-sm">Data will appear after rules are triggered</p>
+                        <p className="text-sm">The preview does not execute rules</p>
                       </div>
                     )}
                   </div>

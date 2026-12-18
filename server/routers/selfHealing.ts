@@ -1,12 +1,8 @@
-/**
- * Self-Healing Engine Router
- * 
- * Provides autonomous infrastructure recovery with learned patterns
- * and configurable healing rules.
- */
+/** Draft recovery rules. No execution or rollback backend is registered. */
 
 import { z } from "zod";
-import { router, publicProcedure } from "../_core/trpc";
+import { TRPCError } from "@trpc/server";
+import { router, publicProcedure, adminProcedure } from "../_core/trpc";
 import { invokeLLM } from "../_core/llm";
 
 // Types
@@ -64,8 +60,6 @@ const healingRules: Map<number, HealingRule> = new Map();
 const healingActions: Map<number, HealingAction> = new Map();
 const healingPatterns: Map<number, HealingPattern> = new Map();
 let ruleIdCounter = 1;
-let actionIdCounter = 1;
-let patternIdCounter = 1;
 
 // Initialize default rules
 const initializeDefaultRules = () => {
@@ -168,36 +162,6 @@ const initializeDefaultRules = () => {
     healingRules.set(id, { ...r, id, triggerCount: 0, successCount: 0 });
   });
 
-  // Initialize sample patterns
-  const samplePatterns: Omit<HealingPattern, "id">[] = [
-    {
-      name: "Memory Leak Recovery",
-      patternName: "Memory Leak Recovery",
-      description: "Detected pattern of linear memory growth leading to OOM, successfully resolved by restart or memory limit increase",
-      symptomSignature: { memoryGrowth: "linear", duration: ">1h", restartCount: ">2" },
-      successfulActions: ["restart", "increase_memory_limit"],
-      failedActions: ["scale_up"],
-      confidenceScore: 85,
-      occurrenceCount: 12,
-      lastOccurrence: new Date(),
-    },
-    {
-      name: "Connection Pool Exhaustion",
-      patternName: "Connection Pool Exhaustion",
-      description: "Database connection pool exhaustion causing connection refused errors, resolved by pod restart or pool size increase",
-      symptomSignature: { errorPattern: "connection refused", targetService: "database" },
-      successfulActions: ["restart_pods", "increase_pool_size"],
-      failedActions: [],
-      confidenceScore: 92,
-      occurrenceCount: 5,
-      lastOccurrence: new Date(),
-    },
-  ];
-
-  samplePatterns.forEach(p => {
-    const id = patternIdCounter++;
-    healingPatterns.set(id, { ...p, id });
-  });
 };
 
 initializeDefaultRules();
@@ -245,28 +209,12 @@ Provide:
   }
 }
 
-async function learnFromAction(action: HealingAction): Promise<void> {
-  // Update or create pattern based on action outcome
-  const existingPattern = Array.from(healingPatterns.values()).find(p =>
-    p.symptomSignature.actionType === action.actionTaken
-  );
-
-  if (existingPattern) {
-    existingPattern.occurrenceCount++;
-    existingPattern.lastOccurrence = new Date();
-    
-    if (action.status === "success") {
-      if (!existingPattern.successfulActions.includes(action.actionTaken)) {
-        existingPattern.successfulActions.push(action.actionTaken);
-      }
-      existingPattern.confidenceScore = Math.min(100, existingPattern.confidenceScore + 2);
-    } else if (action.status === "failed") {
-      if (!existingPattern.failedActions.includes(action.actionTaken)) {
-        existingPattern.failedActions.push(action.actionTaken);
-      }
-      existingPattern.confidenceScore = Math.max(0, existingPattern.confidenceScore - 5);
-    }
-  }
+// Keep the existing RPC names for clients, but never schedule a simulated recovery.
+function executionUnavailable(): never {
+  throw new TRPCError({
+    code: "NOT_IMPLEMENTED",
+    message: "Self-healing is in preview. No recovery action was performed.",
+  });
 }
 
 // Router
@@ -300,7 +248,7 @@ export const selfHealingRouter = router({
     }),
 
   // Create healing rule
-  createRule: publicProcedure
+  createRule: adminProcedure
     .input(z.object({
       name: z.string().min(1),
       description: z.string().optional(),
@@ -339,7 +287,7 @@ export const selfHealingRouter = router({
     }),
 
   // Update healing rule
-  updateRule: publicProcedure
+  updateRule: adminProcedure
     .input(z.object({
       id: z.number(),
       name: z.string().optional(),
@@ -366,7 +314,7 @@ export const selfHealingRouter = router({
     }),
 
   // Toggle rule enabled state
-  toggleRule: publicProcedure
+  toggleRule: adminProcedure
     .input(z.object({
       id: z.number(),
       enabled: z.boolean(),
@@ -380,7 +328,7 @@ export const selfHealingRouter = router({
     }),
 
   // Delete rule
-  deleteRule: publicProcedure
+  deleteRule: adminProcedure
     .input(z.object({ id: z.number() }))
     .mutation(({ input }) => {
       if (!healingRules.has(input.id)) throw new Error("Rule not found");
@@ -410,89 +358,21 @@ export const selfHealingRouter = router({
         .slice(0, input?.limit || 50);
     }),
 
-  // Trigger healing action manually
-  triggerHealing: publicProcedure
+  triggerHealing: adminProcedure
     .input(z.object({
       ruleId: z.number(),
       targetResource: z.string(),
       reason: z.string().optional(),
     }))
-    .mutation(async ({ input }) => {
-      const rule = healingRules.get(input.ruleId);
-      if (!rule) throw new Error("Rule not found");
-      
-      const actionId = actionIdCounter++;
-      const action: HealingAction = {
-        id: actionId,
-        ruleId: rule.id,
-        ruleName: rule.name,
-        targetResource: input.targetResource,
-        triggerReason: input.reason || "Manual trigger",
-        reason: input.reason,
-        actionTaken: rule.actionType,
-        status: "executing",
-        triggeredAt: new Date(),
-        executedAt: new Date(),
-      };
-      
-      healingActions.set(actionId, action);
-      
-      // Update rule stats
-      rule.triggerCount++;
-      rule.lastTriggeredAt = new Date();
-      
-      // Simulate action execution
-      setTimeout(async () => {
-        const success = Math.random() > 0.2; // 80% success rate
-        action.status = success ? "success" : "failed";
-        action.completedAt = new Date();
-        action.result = success 
-          ? `Successfully executed ${rule.actionType} on ${input.targetResource}`
-          : `Failed to execute ${rule.actionType}: simulated failure`;
-        
-        if (success) {
-          rule.successCount++;
-        }
-        
-        // Learn from action
-        await learnFromAction(action);
-      }, 2000);
-      
-      return action;
-    }),
+    .mutation(executionUnavailable),
 
-  // Approve pending action (for rules requiring approval)
-  approveAction: publicProcedure
+  approveAction: adminProcedure
     .input(z.object({ actionId: z.number() }))
-    .mutation(({ input }) => {
-      const action = healingActions.get(input.actionId);
-      if (!action) throw new Error("Action not found");
-      if (action.status !== "pending") throw new Error("Action is not pending approval");
-      
-      action.status = "executing";
-      
-      // Simulate execution after approval
-      setTimeout(() => {
-        action.status = "success";
-        action.completedAt = new Date();
-        action.result = "Action completed after approval";
-      }, 1500);
-      
-      return action;
-    }),
+    .mutation(executionUnavailable),
 
-  // Rollback action
-  rollbackAction: publicProcedure
+  rollbackAction: adminProcedure
     .input(z.object({ actionId: z.number() }))
-    .mutation(({ input }) => {
-      const action = healingActions.get(input.actionId);
-      if (!action) throw new Error("Action not found");
-      
-      action.status = "rolled_back";
-      action.rollbackAction = `Rolled back ${action.actionTaken}`;
-      
-      return action;
-    }),
+    .mutation(executionUnavailable),
 
   // Get learned patterns
   getPatterns: publicProcedure.query(() => {
@@ -520,17 +400,18 @@ export const selfHealingRouter = router({
     const failedActions = actions.filter(a => a.status === "failed").length;
     
     return {
+      executionAvailable: false,
       totalRules: rules.length,
       enabledRules: rules.filter(r => r.enabled).length,
       totalActions,
       successfulActions,
       failedActions,
-      successRate: totalActions > 0 ? Math.round((successfulActions / totalActions) * 100) : 0,
+      successRate: totalActions > 0 ? Math.round((successfulActions / totalActions) * 100) : null,
       pendingApprovals: actions.filter(a => a.status === "pending").length,
       learnedPatterns: patterns.length,
       avgConfidence: patterns.length > 0 
         ? Math.round(patterns.reduce((sum, p) => sum + p.confidenceScore, 0) / patterns.length)
-        : 0,
+        : null,
     };
   }),
 

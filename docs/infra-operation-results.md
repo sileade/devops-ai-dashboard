@@ -17,6 +17,7 @@ Both suites use test transports for infrastructure operations.
 - Kubernetes uses `KUBERNETES_API_SERVER` and `KUBERNETES_TOKEN`. Scaling verifies the desired replica count. Restart verifies the rollout annotation. Deletion confirms acceptance for the original pod UID. None of these guarantees readiness or final removal. Check rollout or deletion independently.
 - UI inventory is read-only on the Kubernetes page. YAML generation remains local. The generic kubectl and approval executors are unavailable. A pending action cannot become completed merely because an approval was requested.
 - The settings page probes the configured server endpoints. Its configuration forms are previews. Sample cards on the overview are labelled. The inventory API has no utilization stream. The WebSocket collector skips missing samples instead of inventing or persisting values.
+- Self-Healing rules are in-memory drafts. Only administrators can edit them. No executor is connected. Trigger, approval and rollback return `NOT_IMPLEMENTED` to admins, with no timer, artificial history or simulated success. Success rate and average confidence remain unavailable without data.
 
 ## Release check
 

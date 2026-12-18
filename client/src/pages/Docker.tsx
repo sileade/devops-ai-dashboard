@@ -105,7 +105,7 @@ export default function Docker() {
       if (result.success) toast.success(`Container ${action}`);
       else toast.error("Operation not confirmed");
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: { message: string }) => toast.error(error.message),
     onSettled: () => { void containersQuery.refetch(); },
   });
   const startMutation = trpc.docker.startContainer.useMutation(operation("started"));

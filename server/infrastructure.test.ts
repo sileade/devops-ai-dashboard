@@ -378,3 +378,40 @@ describe("Connections API", () => {
     expect(result).toHaveProperty("latency");
   });
 });
+
+describe("Self-healing preview", () => {
+  it("does not simulate a Docker restart or a Kubernetes scale action", async () => {
+    const caller = appRouter.createCaller(adminContext()).selfHealing;
+    const rules = await caller.listRules();
+    for (const type of ["container", "deployment", "pod"]) {
+      const rule = rules.find(r => r.targetType === type);
+      expect(rule).toBeDefined();
+      await expect(caller.triggerHealing({ ruleId: rule!.id, targetResource: "app" }))
+        .rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+    }
+    expect(await caller.getHistory()).toEqual([]);
+    expect(await caller.getPatterns()).toEqual([]);
+    expect(await caller.getStats()).toMatchObject({
+      executionAvailable: false, totalActions: 0, successfulActions: 0,
+      successRate: null, learnedPatterns: 0, avgConfidence: null,
+    });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("reports unavailable approval and rollback without writing history", async () => {
+    const caller = appRouter.createCaller(adminContext()).selfHealing;
+    await expect(caller.approveAction({ actionId: 1 })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+    await expect(caller.rollbackAction({ actionId: 1 })).rejects.toMatchObject({ code: "NOT_IMPLEMENTED" });
+    expect(await caller.getHistory()).toEqual([]);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("blocks anonymous rule changes, triggers and approvals", async () => {
+    const caller = appRouter.createCaller(createMockContext()).selfHealing;
+    await expect(caller.toggleRule({ id: 1, enabled: false })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller.triggerHealing({ ruleId: 1, targetResource: "app" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller.approveAction({ actionId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller.rollbackAction({ actionId: 1 })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+});
