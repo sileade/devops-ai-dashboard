@@ -285,30 +285,14 @@ export const autoscalingRouter = router({
         };
       }
 
-      // Execute the scaling
+      const startTime = Date.now();
       try {
-        const startTime = Date.now();
-
-        await kubernetes.scaleDeployment(
+        const verified = await kubernetes.scaleDeployment(
           rule.resourcePattern,
           rule.namespace || "default",
           input.targetReplicas
         );
-
-        const executionTime = Date.now() - startTime;
-
-        // Update action status
-        if (!await updateAutoscalingActionStatus(actionId, "completed")) {
-          return { success: false, actionId, error: "Desired replicas verified but history update failed. Check state before retrying" };
-        }
-        await updateRuleLastScaled(rule.id);
-
-        return {
-          success: true,
-          actionId,
-          executionTimeMs: executionTime,
-          message: `Desired count for ${rule.resourcePattern} verified at ${input.targetReplicas}. Readiness is pending verification`,
-        };
+        if (!verified) throw new Error("Desired replicas unconfirmed");
       } catch (error) {
         await updateAutoscalingActionStatus(
           actionId,
@@ -321,6 +305,28 @@ export const autoscalingRouter = router({
           error: error instanceof Error ? error.message : "Scaling failed",
         };
       }
+
+      // Never replay or reclassify a verified cluster write if local bookkeeping fails.
+      const executionTimeMs = Date.now() - startTime;
+      const [history, cooldown] = await Promise.allSettled([
+        updateAutoscalingActionStatus(actionId, "completed"),
+        updateRuleLastScaled(rule.id),
+      ]);
+      if ([history, cooldown].some(result => result.status !== "fulfilled" || !result.value)) {
+        return {
+          success: false,
+          actionId,
+          desiredReplicasVerified: true,
+          error: "Desired replicas verified. History or cooldown save failed. Check state before retrying",
+        };
+      }
+      return {
+        success: true,
+        actionId,
+        executionTimeMs,
+        desiredReplicasVerified: true,
+        message: `Desired count for ${rule.resourcePattern} verified at ${input.targetReplicas}. Readiness is pending verification`,
+      };
     }),
 
   // Get AI predictions for a rule

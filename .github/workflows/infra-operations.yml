@@ -43,8 +43,8 @@ jobs:
           run_install: false
       - name: Install locked dependencies without lifecycle scripts
         run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Vitest router contracts
-        run: pnpm exec vitest run server/infrastructure.test.ts server/dashboard.test.ts
+      - name: All Vitest suites
+        run: pnpm test
       - name: Check client and server types
         run: pnpm check
       - name: Build fresh client and server bundles

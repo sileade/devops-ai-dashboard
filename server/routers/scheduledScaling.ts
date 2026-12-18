@@ -162,11 +162,12 @@ export const scheduledScalingRouter = router({
 
         // Execute scaling
         if (schedule.targetType === "deployment") {
-          await scaleDeployment(
+          const verified = await scaleDeployment(
             schedule.targetName,
             schedule.namespace || "default",
             schedule.targetReplicas
           );
+          if (!verified) throw new Error("Desired replicas unconfirmed");
           // The scale endpoint verifies desired replicas, not rollout readiness.
           const observed = await listDeployments(schedule.namespace || "default");
           const current = observed.find(d => d.name === schedule.targetName);
@@ -201,11 +202,15 @@ export const scheduledScalingRouter = router({
         throw new Error("Cannot save scaling history. Verify current state before retrying");
       }
 
-      // Update stats
-      await updateScheduleExecutionStats(input.id, status === "completed");
+      const statsSaved = await updateScheduleExecutionStats(input.id, status === "completed");
+      if (!statsSaved) {
+        const outcome = status === "completed" ? "Desired replicas verified." : errorMessage;
+        errorMessage = `${outcome} Cannot update schedule statistics. Check state before retrying`;
+      }
 
       return {
-        success: status === "completed",
+        success: status === "completed" && statsSaved,
+        desiredReplicasVerified: status === "completed",
         previousReplicas,
         newReplicas: status === "completed" ? schedule.targetReplicas : undefined,
         availableReplicas: actualReplicas,

@@ -1,4 +1,4 @@
-import { eq, and, desc, like, gte, lte } from "drizzle-orm";
+import { eq, and, desc, like, gte, lte, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { InsertUser, users, chatMessages, chatSessions, InsertChatMessage, InsertChatSession, metricsHistory, alertThresholds, alertHistory, InsertMetricsHistory, InsertAlertThreshold, InsertAlertHistory, autoscalingRules, autoscalingHistory, aiScalingPredictions, InsertAutoscalingRule, InsertAutoscalingHistory, InsertAiScalingPrediction, scheduledScaling, scheduledScalingHistory, abTestExperiments, abTestMetrics, InsertScheduledScaling, InsertScheduledScalingHistory, InsertAbTestExperiment, InsertAbTestMetric } from "../drizzle/schema";
 import { ENV } from './_core/env';
@@ -940,10 +940,10 @@ export async function updateAutoscalingRule(
   }
 
   try {
-    await db.update(autoscalingRules)
+    const [result] = await db.update(autoscalingRules)
       .set(updates)
       .where(eq(autoscalingRules.id, id));
-    return true;
+    return result.affectedRows === 1;
   } catch (error) {
     console.error("[Database] Failed to update autoscaling rule:", error);
     return false;
@@ -958,8 +958,8 @@ export async function deleteAutoscalingRule(id: number): Promise<boolean> {
   }
 
   try {
-    await db.delete(autoscalingRules).where(eq(autoscalingRules.id, id));
-    return true;
+    const [result] = await db.delete(autoscalingRules).where(eq(autoscalingRules.id, id));
+    return result.affectedRows === 1;
   } catch (error) {
     console.error("[Database] Failed to delete autoscaling rule:", error);
     return false;
@@ -1002,10 +1002,10 @@ export async function updateAutoscalingActionStatus(
       updates.errorMessage = errorMessage;
     }
 
-    await db.update(autoscalingHistory)
+    const [result] = await db.update(autoscalingHistory)
       .set(updates)
       .where(eq(autoscalingHistory.id, id));
-    return true;
+    return result.affectedRows === 1;
   } catch (error) {
     console.error("[Database] Failed to update autoscaling action:", error);
     return false;
@@ -1107,25 +1107,17 @@ export async function getAiPredictions(ruleId: number, limit: number = 10): Prom
 // Check if rule is in cooldown
 export async function isRuleInCooldown(ruleId: number): Promise<boolean> {
   const db = await getDb();
-  if (!db) {
-    return false;
-  }
+  if (!db) throw new Error("Cannot verify scaling cooldown");
 
-  try {
-    const rule = await db.select().from(autoscalingRules)
-      .where(eq(autoscalingRules.id, ruleId))
-      .limit(1);
+  const [rule] = await db.select().from(autoscalingRules)
+    .where(eq(autoscalingRules.id, ruleId))
+    .limit(1)
+    .catch(() => { throw new Error("Cannot verify scaling cooldown"); });
+  if (!rule) throw new Error("Scaling rule no longer exists");
+  if (!rule.lastScaledAt) return false;
 
-    if (rule.length === 0 || !rule[0].lastScaledAt) {
-      return false;
-    }
-
-    const timeSinceLastScale = (Date.now() - rule[0].lastScaledAt.getTime()) / 1000;
-    return timeSinceLastScale < rule[0].cooldownSeconds;
-  } catch (error) {
-    console.error("[Database] Failed to check cooldown:", error);
-    return false;
-  }
+  const timeSinceLastScale = (Date.now() - rule.lastScaledAt.getTime()) / 1000;
+  return timeSinceLastScale < rule.cooldownSeconds;
 }
 
 // Update rule's last scaled timestamp
@@ -1136,10 +1128,10 @@ export async function updateRuleLastScaled(ruleId: number): Promise<boolean> {
   }
 
   try {
-    await db.update(autoscalingRules)
+    const [result] = await db.update(autoscalingRules)
       .set({ lastScaledAt: new Date() })
       .where(eq(autoscalingRules.id, ruleId));
-    return true;
+    return result.affectedRows === 1;
   } catch (error) {
     console.error("[Database] Failed to update last scaled:", error);
     return false;
@@ -1227,10 +1219,10 @@ export async function updateScheduledScaling(id: number, updates: Partial<Insert
   }
 
   try {
-    await db.update(scheduledScaling)
+    const [result] = await db.update(scheduledScaling)
       .set(updates)
       .where(eq(scheduledScaling.id, id));
-    return true;
+    return result.affectedRows === 1;
   } catch (error) {
     console.error("[Database] Failed to update scheduled scaling:", error);
     return false;
@@ -1245,8 +1237,8 @@ export async function deleteScheduledScaling(id: number): Promise<boolean> {
   }
 
   try {
-    await db.delete(scheduledScaling).where(eq(scheduledScaling.id, id));
-    return true;
+    const [result] = await db.delete(scheduledScaling).where(eq(scheduledScaling.id, id));
+    return result.affectedRows === 1;
   } catch (error) {
     console.error("[Database] Failed to delete scheduled scaling:", error);
     return false;
@@ -1301,17 +1293,14 @@ export async function updateScheduleExecutionStats(id: number, success: boolean)
   }
 
   try {
-    const schedule = await getScheduledScalingById(id);
-    if (!schedule) return false;
-
-    await db.update(scheduledScaling)
+    const [result] = await db.update(scheduledScaling)
       .set({
         lastExecutedAt: new Date(),
-        executionCount: schedule.executionCount + 1,
-        failureCount: success ? schedule.failureCount : schedule.failureCount + 1,
+        executionCount: sql`${scheduledScaling.executionCount} + 1`,
+        failureCount: sql`${scheduledScaling.failureCount} + ${success ? 0 : 1}`,
       })
       .where(eq(scheduledScaling.id, id));
-    return true;
+    return result.affectedRows === 1;
   } catch (error) {
     console.error("[Database] Failed to update schedule stats:", error);
     return false;

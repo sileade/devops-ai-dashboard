@@ -7,8 +7,7 @@ node --test scripts/infra-operations.test.mjs
 ```
 
 With the application dependencies installed, run the router contracts with
-`pnpm exec vitest run server/infrastructure.test.ts server/dashboard.test.ts`.
-Both suites use test transports for infrastructure operations.
+`pnpm test`. The scaling tests mock both the database and cluster and cover partial failures after a verified change. Run `pnpm check` and `pnpm build` to validate the application.
 
 ## Runtime behaviour
 
@@ -18,6 +17,7 @@ Both suites use test transports for infrastructure operations.
 - UI inventory is read-only on the Kubernetes page. YAML generation remains local. The generic kubectl and approval executors are unavailable. A pending action cannot become completed merely because an approval was requested.
 - The settings page probes the configured server endpoints. Its configuration forms are previews. Sample cards on the overview are labelled. The inventory API has no utilization stream. The WebSocket collector skips missing samples instead of inventing or persisting values.
 - Self-Healing rules are in-memory drafts. Only administrators can edit them. No executor is connected. Trigger, approval and rollback return `NOT_IMPLEMENTED` to admins, with no timer, artificial history or simulated success. Success rate and average confidence remain unavailable without data.
+- For scaling, `success: false` together with `desiredReplicasVerified: true` means Kubernetes already confirmed the requested count and an accounting update failed. Inspect the resource, history, and cooldown before another change.
 
 ## Release check
 
